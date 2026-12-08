@@ -21,8 +21,8 @@ TRAY_CAP_CAMO = 8
 TRAY_CAP_POSTS = 2
 TRAY_CAP_PROMO = 3
 
-OR_FAIL_COUNT = 0
-LAST_OR_ALERT_TS = 0.0
+LLM_FAIL_COUNT = 0
+LAST_LLM_ALERT_TS = 0.0
 
 LAUGH_EXPRESSIONS = ["lol", "lmao", "ahaha", "hahaha", "hehe", "loool"]
 
@@ -63,32 +63,41 @@ def save_seen(tweet_id: str) -> None:
         f.write(f"{tweet_id}\n")
 
 
-def call_openrouter(config: Dict[str, Any], prompt: str) -> Optional[str]:
-    """Query OpenRouter LLM API with failure tracking and Telegram alerting."""
-    global OR_FAIL_COUNT, LAST_OR_ALERT_TS
+def call_llm(config: Dict[str, Any], prompt: str) -> Optional[str]:
+    """Query any OpenAI-compatible LLM endpoint with failure tracking and Telegram alerting."""
+    global LLM_FAIL_COUNT, LAST_LLM_ALERT_TS
+    api_key = config.get("llm_api_key") or config.get("openrouter_api_key", "")
+    model = config.get("llm_model") or config.get("openrouter_model", "gpt-4o-mini")
+    default_url = (
+        "https://openrouter.ai/api/v1/chat/completions"
+        if config.get("openrouter_api_key") and not config.get("llm_api_url")
+        else "https://api.openai.com/v1/chat/completions"
+    )
+    api_url = config.get("llm_api_url", default_url)
+
     headers = {
-        "Authorization": f"Bearer {config['openrouter_api_key']}",
+        "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
     }
     payload = {
-        "model": config.get("openrouter_model", "google/gemini-2.5-flash"),
+        "model": model,
         "messages": [{"role": "user", "content": prompt}],
         "temperature": 0.90,
     }
     try:
-        r = requests.post("https://openrouter.ai/api/v1/chat/completions", headers=headers, json=payload, timeout=25)
+        r = requests.post(api_url, headers=headers, json=payload, timeout=25)
         r.raise_for_status()
-        OR_FAIL_COUNT = 0
+        LLM_FAIL_COUNT = 0
         return r.json()["choices"][0]["message"]["content"].strip()
     except Exception as exc:
-        OR_FAIL_COUNT += 1
-        logger.error("OpenRouter request failed (%d): %s", OR_FAIL_COUNT, exc)
-        if OR_FAIL_COUNT >= 3 and (time.time() - LAST_OR_ALERT_TS > 1800):
-            LAST_OR_ALERT_TS = time.time()
+        LLM_FAIL_COUNT += 1
+        logger.error("LLM API request failed (%d): %s", LLM_FAIL_COUNT, exc)
+        if LLM_FAIL_COUNT >= 3 and (time.time() - LAST_LLM_ALERT_TS > 1800):
+            LAST_LLM_ALERT_TS = time.time()
             send_telegram(
                 config.get("dashboard_telegram_token", ""),
                 config.get("telegram_chat_id", ""),
-                f"[Scout] OpenRouter API failed 3 times consecutively: {str(exc)[:220]}",
+                f"[Scout] LLM API failed 3 times consecutively: {str(exc)[:220]}",
             )
         return None
 
@@ -138,7 +147,7 @@ def draft_camo_reply(config: Dict[str, Any], persona: str, tweet_text: str) -> O
     Tone instruction: {desc_reply}
     Reply ONLY with the post text.
     """
-    res = call_openrouter(config, prompt)
+    res = call_llm(config, prompt)
     if not res:
         return None
     reply = clean_text(res)
@@ -165,7 +174,7 @@ def draft_hub_standalone(
     Otherwise, write ONE standalone post (max 1-2 lines, casual lowercase, no hashtags, no quotes).
     Tone instruction: {desc_post}
     """
-    res = call_openrouter(config, prompt)
+    res = call_llm(config, prompt)
     if is_skip_response(res):
         return None
     post = clean_text(res or "")
@@ -192,7 +201,7 @@ def draft_pure_standalone(
     Tone instruction: {desc_post}
     Output ONLY the post text.
     """
-    res = call_openrouter(config, prompt)
+    res = call_llm(config, prompt)
     if not res:
         return None
     post = clean_text(res)
@@ -223,7 +232,7 @@ def draft_outreach(
     TASK 2: WRITE REPLY
     Write a short, helpful, conversational response (max 1-2 lines, casual lowercase, no hashtags, no quotes).
     """
-    res = call_openrouter(config, prompt)
+    res = call_llm(config, prompt)
     if is_skip_response(res) or not res or len(res) < 10:
         return None
     return clean_text(res)
@@ -246,7 +255,7 @@ def draft_inbound(config: Dict[str, Any], persona: str, tweet_text: str) -> Tupl
     TYPE: [ASKING or BANTER or THANKS_DONE or IGNORE]
     TEXT: [reply or DONE or IGNORE]
     """
-    res = call_openrouter(config, prompt)
+    res = call_llm(config, prompt)
     if not res or "TYPE:" not in res:
         return "skip", "", ""
 
