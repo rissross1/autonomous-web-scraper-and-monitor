@@ -1,0 +1,13 @@
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+profiles/
+state/
+queues/
+*.log
+seen_tweets.txt
+config.json
+accounts.json
+*.zip
+.DS_Store
